@@ -66,3 +66,37 @@ backend is a LOCAL pressure response (containment, expansion,
 buoyancy-adjacent work), not a wave propagator. The P4 bench
 solver remains the verified acoustic reference for the EOS
 itself.
+
+## T-cycle correction (2026-12-26): the narrow column was the apparatus
+
+The N5 in-backend Riemann apparatus (0.3 m wide column)
+turns out to be geometry-dominated: lateral relief vents
+a 0.3 m column in ~0.44 ms (0.15 m at c = 340 m/s), so its
+~1 m/s station readings measured the venting, not the
+solver. A confined slab (1.5 m wide, axis station 0.3 m
+downstream, lateral relief time 2.2 ms) gives the honest
+picture for the ~16 m/s Riemann plateau (u* = 15.98):
+
+| scheme | axis @2 ms | peak | max particle vx |
+|---|---|---|---|
+| tent + centroid (cell 0.1) | 16.4 @ step 20 | 32.3 | 84-99 |
+| APIC (cell 0.1) | 13.88 | 28.2 | 44 |
+| APIC (cell 0.05) | 14.22 | 16.7 | 38.4 |
+
+Coherent propagation DOES emerge in the backend. APIC's
+axis response at fixed time rises slightly more slowly
+than tent's, but with 2.5x less particle-scale violence
+(maxvx), and refinement moves the axis value toward the
+plateau (13.88 -> 14.22 for 2x refinement - slow,
+ringing/dispersion-limited convergence, not a speed
+error: the bar front runs at 1.01x c_P). The old narrow
+column's peak-B diagnostic, for continuity: tent 0.701,
+B-spline PIC 1.037, APIC 0.167 - APIC vents a narrow
+column laterally more faithfully, which is precisely why
+the confined apparatus replaced it. The n5 gate is now
+`n5_riemann_confined_plateau` on the confined apparatus.
+
+Verdict update: the backend IS a wave propagator for
+elastic/acoustic response at these resolutions; the
+remaining defect is dispersion/ringing behind the front,
+not propagation speed or coherence.

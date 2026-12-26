@@ -104,3 +104,64 @@ cell (3^3 = a 0.9 m cloud in a 1 m cell), where the sampled
 field is barely defined. APIC remains the open stronger
 option; it changes both transfers and the snapshot format
 (per-particle affine state) and is a project of its own.
+
+## T-cycle (2026-12-26): B-splines measured, APIC adopted
+
+Two transfer changes were implemented and measured against
+this document's N1 table (tent + centroid correction:
+3^3 0.4594, 5^3 0.7947, 9^3 0.9619, 13^3 1.0003,
+halo 0.9913; raw tent 3^3 0.2647).
+
+**Quadratic B-spline PIC (same transfers, wider kernel).**
+Kernel identities verified exactly (partition of unity,
+sum of gradients zero, first-moment identity to 1e-9), but
+the measured fidelity got WORSE: 3^3 0.1937 raw /
+0.3499 with the centroid correction, full raw curve
+0.1937 / 0.4599 / 0.7839 / 0.9831 / 0.9028 / 0.6125.
+PIC dissipation grows with stencil width; a better kernel
+alone does not fix a PIC transfer. Re-pinning the gates
+downward was not an option, so B-spline PIC was rejected
+as a drop-in - the same verdict shape as the N1 MLS
+experiment. The kernel code was retained because APIC
+requires it (constant D_p = h^2/4 I for quadratic
+B-splines).
+
+**APIC (adopted).** Per-particle affine matrix C_p,
+recomputed each step from the post-force grid field
+(C_p = (4/h^2) sum_n w v_n (x_n - x_p)^T); P2G scatters
+v_p + C_p (x_n - x_p). With per-step velocity-imposition
+fixtures made consistent (imposing C alongside v, the
+APIC analogue of presetting F alongside Fp), the measured
+fidelity is **1.0000 at all six configurations** - APIC
+reproduces affine fields exactly by construction, and the
+gate was re-pinned UP to 1.0 at the same tolerance. The
+N1 centroid correction is REMOVED: it is incompatible
+with APIC (the combination diverged in the Riemann probe;
+APIC's affine term supersedes it - the correction existed
+to recover exactly the first-moment information C_p now
+carries).
+
+**Elastic bar, corrected apparatus.** The inherited bar
+test's "~0.71x wave speed" was a peak-timing artifact
+against a wrong reference speed. With a slug load, a
+0.2 m/s interface-velocity theory value (v* = slug/2),
+and front timing on first arrival: APIC front 4609 m/s
+(1.010x c_P = 4564), return leg 4348, interface peaks
+0.1047 / 0.1003 (theory 0.1000). Tent + centroid: front
+4508, leg 4274, peaks 0.1150 / 0.1056. Both schemes were
+always near-correct on speed; APIC is modestly more
+accurate on amplitude.
+
+**Oscillator limitation (recorded, not hidden).** The
+red-gates two-particle oscillator's 1e-6 exact-mode
+certification was a tent-kernel coincidence. Under APIC
+the mode is genuinely damped and detuned (strain at step
+200: 1.9e-4 vs analytic 1.18e-4; true total energy 11% of
+initial - dissipation, never creation; dt/4 does not
+restore it). The gate now pins scheme-independent
+invariants plus this measured characterization. A
+two-particle cloud is the worst case for any grid method;
+production clouds (>= 3^3) show the fidelity above. The
+mechanism of the small-cloud damping is not fully
+identified - it is the known open cost of the APIC
+adoption, recorded here rather than tuned away.

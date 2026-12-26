@@ -118,3 +118,44 @@ an apparatus artifact. For cleaner future front numbers,
 T3/T5 also measure in a lengthened box (x in [0, 12]) where
 neither limitation binds at t = 1 s; the inherited gate
 keeps the original box so its record stays comparable.
+
+## T-cycle re-measurement (2026-12-26, APIC transfers)
+
+**Dam break.** Front at t = 1 s: **3.108 m** - identical
+in the 8 m and 12 m boxes, and unchanged under B-spline
+and APIC transfers (profile error 0.091). The liquid path
+is a pressure projection with cell-marker velocities; the
+particle transfer scheme does not touch it, and T0
+verified the Ritter reference itself (h0 = 1.0 m, front
+8.26 m at t = 1 s; the 8 m box additionally caps any
+measurable ratio at ~0.97). Refinement study (long box):
+
+| cell | dt | front (m) | profile err | numerical dissipation |
+|---|---|---|---|---|
+| 0.25 | 1/240 | 3.108 | 0.091 | 89% of released PE |
+| 0.25 | 1/480 | 2.703 | 0.171 | 94% |
+| 0.125 | 1/480 | 3.788 | 0.073 | 83% |
+
+Halving dt at fixed h makes the front SLOWER - the
+dissipation is per-projection-step, not CFL-type. Spatial
+refinement helps (0.38x -> 0.46x Ritter) but the front
+does not converge to Ritter in this path. The blocker is
+the projection/cell-marker formulation itself (F7),
+exactly as N7 recorded; it is future work, not a transfer
+problem.
+
+**Angle of repose.** APIC: pile height 0.875 -> 0.554,
+radius 0.529 -> 0.772, steepest slope **2.082** (tent:
+-> 0.778 / -> 0.612 / ~2.5). APIC slumps and spreads
+substantially more, but the steepest slope remains far
+above the physical band [0.36, 0.66]. Yield-intercept
+sensitivity (T6, harness-only scaling of the sand
+record's 500 Pa yield_stress): scale 0 -> steepest
+2.728 (z -> 0.747, r -> 0.588); scale 1 -> 2.082;
+scale 2 -> 1.976. **The 500 Pa cohesion floor is NOT
+implicated in the repose failure** - removing it makes
+the pile slump LESS in this apparatus (a zero cap also
+zeroes the surface stress transmission that drives
+flow). Repose remains OPEN; the standing N7 mechanisms
+(return-mapping creep, single-particle layers) are still
+the suspects, and the floor is exonerated by measurement.
