@@ -65,3 +65,56 @@ Gate: characterization (slumping + spreading + slopes
 remaining above the band), so a future improvement must
 update the record deliberately. Repose remains an OPEN
 benchmark, not a met one.
+
+## T0 verification of the dam-break reference (T-cycle, 2026-12-26)
+
+Before attributing the 0.38x front ratio to the solver, the
+N7 apparatus and its analytic reference were re-derived from
+Ritter's solution (dry bed, dam at x0, reservoir depth h0,
+t after instantaneous removal):
+
+  h(x,t) = (2 c0 - xi)^2 / (9 g),  xi = (x - x0)/t,
+  front at x0 + 2 c0 t,  c0 = sqrt(g h0).
+
+Apparatus as built (tests in src/backends/volumetric.rs,
+mod n7_benchmarks):
+- Water block x in [0, 2] (8 columns of 0.25 m), y in [0, 1],
+  z in [0, 1]: FOUR particle layers at spacing 0.25 m, top
+  surface at exactly 1.0 m. So h0 = 1.0 m as the reference
+  assumes (an early misreading suggested 1.25 m; the fill is
+  k in 0..4, not 0..5).
+- Particle mass 15.625 kg = 1000 kg/m^3 x 0.25^3 m^3: water.
+- Dry bed (no particles x > 2), zero initial velocity, dam
+  plane at x0 = 2, measurement at t = 1 s (240 steps of
+  1/240 s). The code's want-profile and front reference
+  (2 + 2 sqrt(g) = 8.26 m) reproduce Ritter exactly for
+  these parameters, including h(dam) = 4 h0 / 9 and the
+  rarefaction head at x0 - c0 t.
+
+Two apparatus limitations, neither of which explains the
+shortfall:
+1. Domain length: the box ends at x = 8.0 m but the Ritter
+   front at t = 1 s is at 8.26 m. A perfect solver's front
+   would strike the far wall at t = 6/(2 c0) = 0.96 s, so
+   the measurable ratio in THIS box caps near 0.97, and the
+   last ~4% of the run is wall-contaminated for a correct
+   solver. The measured front (3.11 m) is nowhere near the
+   wall, so the wall does not contaminate the N7 number.
+2. Finite reservoir: Ritter assumes a semi-infinite
+   reservoir. Here the reservoir is 2 m = 2 h0 long; the
+   rarefaction head reaches the left wall at t = 2/c0 =
+   0.64 s and reflects. After that, even a perfect solver
+   departs from Ritter (reservoir depletion), which
+   inflates the late-time PROFILE error at the leftmost
+   columns. The front itself is fed from the dam region;
+   wall-reflected signals travel at most at u + c =
+   4 c0/3 and by t = 1 s can have influenced only the
+   region x <~ 3.5 m - they cannot produce a 5.15 m front
+   shortfall.
+
+Verdict: the analytic reference is CORRECT as implemented;
+the 0.38x front ratio is a solver transport property, not
+an apparatus artifact. For cleaner future front numbers,
+T3/T5 also measure in a lengthened box (x in [0, 12]) where
+neither limitation binds at t = 1 s; the inherited gate
+keeps the original box so its record stays comparable.
