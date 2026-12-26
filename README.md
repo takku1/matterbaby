@@ -1,5 +1,7 @@
 # MatterBaby
 
+[Behavior 13 experiments and limitations](research/transport.md) cover liquid transport, surface waves, APIC, and fracture energy.
+
 A host-independent Rust library for volumetric matter simulation. Experiments supply initial conditions, geometry and external inputs. Production physics has no scene catalog. See [current capabilities](STATUS.md), [ownership](ARCHITECTURE.md) and [measured limits](VERIFICATION.md).
 
 ```rust

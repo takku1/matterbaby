@@ -6,6 +6,7 @@ use super::*;
 struct Face {
     other: Option<usize>,
     outward: f64,
+    head: f64,
     mobility: f64,
 }
 
@@ -44,11 +45,11 @@ impl VolumetricSparse {
 
     /// The historical Jacobi relaxation parameter has no effect on CG.
     pub fn project_with(&mut self, dt: f64, _omega: f64, max_iter: usize, tol: f64) -> f64 {
-        let div = self.solve_liquid(dt, max_iter, tol);
+        let div = self.solve_liquid(dt, max_iter, tol, false);
         self.rebuild_voxels_from_particles();
         div
     }
-    pub(super) fn solve_liquid(&mut self, dt: f64, max_iter: usize, tol: f64) -> f64 {
+    pub(super) fn solve_liquid(&mut self, dt: f64, max_iter: usize, tol: f64, advect: bool) -> f64 {
         self.pressure.clear();
         let liquid = self.aggregate(true);
         let h = self.cell;
@@ -75,9 +76,50 @@ impl VolumetricSparse {
             .collect();
         cells.sort_by_key(|k| (k.x, k.y, k.z));
         let index: HashMap<_, _> = cells.iter().enumerate().map(|(i, k)| (*k, i)).collect();
+        let mut centers = HashMap::new();
+        for p in self
+            .particles
+            .iter()
+            .filter(|p| p.uses_projection(&self.db))
+        {
+            let k = self.vox(p.pos);
+            let r = centers.entry(k).or_insert(Vec3::ZERO);
+            *r = r.add(p.pos.scale(p.mass));
+        }
+        // Only wall-supported columns can sustain a hydrostatic head.
+        // Walk each column once from its load-bearing wall to the first
+        // air cell. Detached components accelerate in free fall.
+        let mut supported = vec![[false; 3]; cells.len()];
+        if let Some(b) = self.liquid_box {
+            for (axis, g) in [self.gravity.x, self.gravity.y, self.gravity.z]
+                .into_iter()
+                .enumerate()
+            {
+                if g == 0. {
+                    continue;
+                }
+                let step = if g < 0. { 1 } else { -1 };
+                let wall = if step > 0 { b.min } else { b.max };
+                let start =
+                    ([wall.x, wall.y, wall.z][axis] / h).round() as i32 - i32::from(step < 0);
+                for mut k in cells.iter().copied() {
+                    if [k.x, k.y, k.z][axis] != start {
+                        continue;
+                    }
+                    while let Some(&i) = index.get(&k) {
+                        supported[i][axis] = true;
+                        match axis {
+                            0 => k.x += step,
+                            1 => k.y += step,
+                            _ => k.z += step,
+                        }
+                    }
+                }
+            }
+        }
         let mut rows = Vec::<[Face; 6]>::new();
         let mut rhs = Vec::new();
-        for &k in &cells {
+        for (i, &k) in cells.iter().enumerate() {
             let c = &liquid[&k];
             let row = std::array::from_fn(|f| {
                 let axis = f / 2;
@@ -94,6 +136,7 @@ impl VolumetricSparse {
                     return Face {
                         other: None,
                         outward: 0.,
+                        head: 0.,
                         mobility: 0.,
                     };
                 }
@@ -102,9 +145,19 @@ impl VolumetricSparse {
                 let (rho2, mom2) = liquid
                     .get(&adj)
                     .map_or((0., 0.), |a| (a.density, a.density * component(a.velocity)));
+                // Extrapolate zero gauge pressure from the moving interface
+                // to the nominal face with the hydrostatic normal gradient.
+                let head = if rho2 == 0. && supported[i][axis] {
+                    let centroid = centers[&k].scale(1. / (rho * h.powi(3)));
+                    let offset = h + component(centroid.sub(center));
+                    2. * dt * component(self.gravity) * offset / h
+                } else {
+                    0.
+                };
                 Face {
+                    head,
                     other: index.get(&adj).copied(),
-                    outward: (rho * component(c.velocity) + mom2) / (rho + rho2),
+                    outward: (rho * component(c.velocity) + mom2) / (rho + rho2) + head,
                     mobility: 2. / ((rho + rho2) * h * h),
                 }
             });
@@ -156,7 +209,22 @@ impl VolumetricSparse {
             let u = row
                 .map(|f| f.outward + dt * h * f.mobility * (x[i] - f.other.map_or(0., |j| x[j])));
             divergence = divergence.max(u.iter().sum::<f64>().abs() / h);
-            solved.push(Vec3::new(u[1] - u[0], u[3] - u[2], u[5] - u[4]).scale(0.5));
+            let transport = Vec3::new(u[1] - u[0], u[3] - u[2], u[5] - u[4]).scale(0.5);
+            // Return pressure increments. A wall has already imposed zero
+            // flux, so include the impulse that stopped its incident flow.
+            let v = liquid[&cells[i]].velocity;
+            let u: [f64; 6] = std::array::from_fn(|j| {
+                let incident = if row[j].mobility == 0. {
+                    [v.x, v.y, v.z][j / 2] * if j % 2 == 0 { -1. } else { 1. }
+                } else {
+                    row[j].outward - row[j].head
+                };
+                u[j] - incident
+            });
+            solved.push((
+                transport,
+                Vec3::new(u[1] - u[0], u[3] - u[2], u[5] - u[4]).scale(0.5),
+            ));
         }
         // Meter the projection's total impulse on the fluid:
         // momentum of projection particles before vs after the
@@ -167,7 +235,11 @@ impl VolumetricSparse {
             .filter(|p| p.uses_projection(&self.db))
             .map(|p| p.vel.scale(p.mass))
             .fold(Vec3::ZERO, |a, b| a.add(b));
-        for p in self.particles.iter_mut().filter(|p| p.uses_projection(&self.db)) {
+        for p in self
+            .particles
+            .iter_mut()
+            .filter(|p| p.uses_projection(&self.db))
+        {
             let k = VoxelCoord {
                 x: (p.pos.x / h).floor() as i32,
                 y: (p.pos.y / h).floor() as i32,
@@ -176,7 +248,16 @@ impl VolumetricSparse {
             // Particles in excluded (outside-box-center) cells sit
             // on the wall itself; the wall condition applies to
             // them directly.
-            p.vel = index.get(&k).map_or(Vec3::ZERO, |&i| solved[i]);
+            if let Some(&i) = index.get(&k) {
+                let (transport, impulse_per_mass) = solved[i];
+                p.vel = p.vel.add(impulse_per_mass);
+                if advect {
+                    // Advect with projected flow, keeping unresolved motion in momentum only.
+                    p.pos = p.pos.add(transport.scale(dt));
+                }
+            } else {
+                p.vel = Vec3::ZERO;
+            }
         }
         let mom_after: Vec3 = self
             .particles

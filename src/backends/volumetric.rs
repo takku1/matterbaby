@@ -80,6 +80,15 @@ impl VolumetricSparse {
     /// material records are consulted in this path.
     pub fn with_materials(cell_m:f64,db:MaterialDb,gravity:Vec3)->Result<Self>{
         if !cell_m.is_finite() || cell_m<=0. || !gravity.is_finite(){return Err(Error::Invalid(gravity));}
+        for material in &db.defs {
+            if let Some(gf) = material.value("fracture_energy") {
+                let valid = material.value("young_modulus").zip(material.value("tensile_strength"))
+                    .and_then(|(e, ft)| crate::constitutive::crack_band_damage(0., e, ft, gf, cell_m));
+                if valid.is_none() {
+                    return Err(Error::Unsupported("invalid crack-band properties or cell too wide for fracture energy".into()));
+                }
+            }
+        }
         let signature=db.signature()?.into();
         Ok(Self::empty(cell_m,Arc::new(db),signature,gravity))
     }
@@ -415,11 +424,19 @@ impl VolumetricSparse {
             // softening releases is metered: stored energy is
             // linear in the moduli, so growth dd at fixed Fe
             // dissipates dd * U_full(fe).
-            if let Some((onset, failure)) = crate::materials::damage_for_index(db, p.mat) {
+            let band = db.resolve(p.mat).and_then(|m| Some((
+                m.value("young_modulus")?, m.value("tensile_strength")?, m.value("fracture_energy")?,
+            )));
+            let legacy = crate::materials::damage_for_index(db, p.mat);
+            if band.is_some() || legacy.is_some() {
                 let (_, sv, _) = crate::constitutive::svd3(_fe);
                 let e_max = sv.iter().fold(0.0f64, |a, &x| a.max(x.ln().max(0.0)));
-                if e_max > onset && failure > onset {
-                    let target = ((e_max - onset) / (failure - onset)).clamp(0.0, 1.0);
+                let damage = band.and_then(|(young, ft, gf)| {
+                    crate::constitutive::crack_band_damage(e_max, young, ft, gf, self.cell)
+                }).or_else(|| legacy.and_then(|(onset, failure)| {
+                    (failure > onset).then(|| ((e_max - onset) / (failure - onset)).clamp(0., 1.))
+                }));
+                if let Some(target) = damage {
                     if target > p.dmg {
                         let (mu_f, lam_f, _) = p.elastic_parameters(&self.db).unwrap();
                         self.damage_dissipation_j += (target - p.dmg)
@@ -453,7 +470,7 @@ impl VolumetricSparse {
         // APIC affine state (T4): rebuild each particle's C
         // from the post-force nodal velocity field
         // v_new = (mom0 + impulse) / mass. Projection
-        // particles are about to receive a cell velocity from
+        // particles receive a uniform cell impulse from
         // solve_liquid; their affine state is zeroed (uniform
         // within a cell is the only field the projection
         // represents - F7).
@@ -483,10 +500,12 @@ impl VolumetricSparse {
             p.dmg = new_dmg[i];
         }
         if self.particles.iter().any(|p| p.uses_projection(&self.db)) {
-            self.solve_liquid(dt, 512, 1e-10);
+            self.solve_liquid(dt, 512, 1e-10, true);
         }
         for p in &mut self.particles {
-            p.pos = p.pos.add(p.vel.scale(dt));
+            if !p.uses_projection(&self.db) {
+                p.pos = p.pos.add(p.vel.scale(dt));
+            }
         }
         // Liquid-box wall closure (2026-12-26, lab investigation):
         // the projection closes the box's boundary FACES, but
@@ -3510,18 +3529,75 @@ mod n7_benchmarks {
     use crate::backends::Backend;
     use crate::particles::Particle;
 
+    #[test]
+    fn projection_retains_unresolved_counterflow() {
+        let mut v = VolumetricSparse::new(1.);
+        for sign in [-1., 1.] {
+            let pos = Vec3::new(0.5, 0.5 + sign * 0.2, 0.5);
+            let p = Particle::new(500., pos, Vec3::new(sign, 0., 0.))
+                .with_mat(v.materials(), 4).unwrap();
+            v.particles.push(p);
+        }
+        assert_eq!(v.project(0.01), 0.);
+        assert_eq!(v.particles[0].vel.x, -1.);
+        assert_eq!(v.particles[1].vel.x, 1.);
+    }
+
+    #[test]
+    fn supported_surface_offset_drives_restoring_flow() {
+        let mut v = VolumetricSparse::new(1.);
+        v.set_liquid_box(Aabb::new(Vec3::ZERO, Vec3::new(2., 1., 2.))).unwrap();
+        for x in [0.5, 1.5] {
+            let pos = Vec3::new(x, 0.5, 0.5 + (1. - x) * 0.02);
+            let p = Particle::new(1000., pos, Vec3::ZERO)
+                .with_mat(v.materials(), 4).unwrap();
+            v.particles.push(p);
+        }
+        assert!(v.step(0.01).unwrap());
+        assert!(v.particles[0].vel.x > 0. && v.particles[0].vel.z < 0.);
+        assert!(v.particles[1].vel.z > 0.);
+    }
+
+    // Small-signal velocity step. Observe the axis before the transverse
+    // release reaches it. A resolved ramp is a separate initial condition.
+    #[test]
+    fn acoustic_and_elastic_axis_response() {
+        for (wire, rho, speed) in [(10, 1.225, 340.3), (6, 2650., 4564.)] {
+            for ramp in [false, true] {
+                let h = 0.1;
+                let mut v = VolumetricSparse::new(h);
+                v.set_gravity(Vec3::ZERO);
+                for i in -9..9 {
+                    for j in -6..=6 {
+                        for k in -6..=6 {
+                            let x = i as f64 + 0.5;
+                            let pos = Vec3::new(x, j as f64, k as f64).scale(h);
+                            let vx = if ramp { 0.1 * (1. - x.clamp(-1., 1.)) }
+                                else if i < 0 { 0.2 } else { 0. };
+                            let p = Particle::new(rho*h*h*h, pos, Vec3::new(vx,0.,0.))
+                                .with_mat(v.materials(), wire).unwrap();
+                            v.particles.push(p);
+                        }
+                    }
+                }
+                let mut peak = 0f64;
+                let mut center = 0.;
+                for _ in 0..20 {
+                    v.step_mpm(0.2*h/speed);
+                    center = v.particles[9*169 + 84].vel.x;
+                    peak = peak.max(center);
+                }
+                eprintln!("wire={wire} ramp={ramp} peak={peak} final={center}");
+                assert!((center - 0.1).abs() < if ramp { 0.01 } else { 0.04 });
+                assert!((0.09..0.13).contains(&peak));
+            }
+        }
+    }
+
     /// Inherited benchmark 1 (legacy gamematerialtest
     /// physics.rs, P8 audit): Ritter's exact dam break. The
-    /// legacy column solver matched the analytic DEPTH PROFILE
-    /// to <1% mean error. The volumetric solver's profile
-    /// behind the front tracks Ritter (measured mean error
-    /// 0.09 m over the first five columns at t = 1 s), but the
-    /// whole evolution runs slow: the front reaches only
-    /// ~0.38x the Ritter position (3.11 m vs 8.26 m at t = 1).
-    /// Both numbers are pinned as characterizations - the
-    /// profile as a gate, the front as a no-regression pin
-    /// with the shortfall documented in
-    /// research/historical_benchmarks.md.
+    /// front and maximum-height profile are regression measurements.
+    /// See research/transport.md for the separate mass-based profile.
     #[test]
     fn n7_dam_break_profile_and_front() {
         let mut v = VolumetricSparse::new(0.25);
@@ -3543,6 +3619,9 @@ mod n7_benchmarks {
         for _ in 0..240 {
             Backend::step(&mut v, dt).unwrap();
         }
+        let released = v.particles.iter().map(|p| 9.81*p.mass*(0.5-p.pos.z)).sum::<f64>();
+        let kinetic = v.particles.iter().map(|p| 0.5*p.mass*p.vel.norm().powi(2)).sum::<f64>();
+        assert!((0.35..=1.).contains(&(kinetic/released)));
         // Depth profile at t = 1 over the established region.
         let c0 = (9.81f64).sqrt();
         let mut err = 0.0;
@@ -3563,8 +3642,8 @@ mod n7_benchmarks {
         let front = v.particles.iter().map(|p| p.pos.x).fold(0.0f64, f64::max);
         let ratio = front / (2.0 + 2.0 * c0);
         assert!(
-            ratio > 0.30 && ratio < 0.50,
-            "front characterization changed: {front:.2} m (ratio {ratio:.2}); see research/historical_benchmarks.md"
+            ratio > 0.48 && ratio < 0.55,
+            "front characterization changed: {front:.2} m (ratio {ratio:.2}); see research/transport.md"
         );
     }
 
@@ -3638,6 +3717,7 @@ mod n7_benchmarks {
             let iy = ((p.pos.y / 0.25) as i32).clamp(0, 11) as usize;
             h[iy][ix] = h[iy][ix].max(p.pos.z);
         }
+        let mut interior = Vec::new();
         let mut steepest = 0.0f64;
         for y in 1..11 {
             for x in 1..11 {
@@ -3645,9 +3725,15 @@ mod n7_benchmarks {
                     let sx = (h[y][x + 1] - h[y][x - 1]) / 0.5;
                     let sy = (h[y + 1][x] - h[y - 1][x]) / 0.5;
                     steepest = steepest.max(sx.hypot(sy));
+                    if [h[y][x+1], h[y][x-1], h[y+1][x], h[y-1][x]].iter().all(|z| *z > 0.) {
+                        interior.push(sx.hypot(sy));
+                    }
                 }
             }
         }
+        interior.sort_by(f64::total_cmp);
+        eprintln!("repose max={steepest} interior n={} median={:?} max={:?}",
+            interior.len(), interior.get(interior.len()/2), interior.last());
         assert!(
             steepest > 0.66,
             "characterization changed: steepest slope {steepest:.2} entered the legacy repose band [0.36, 0.66] - update research/historical_benchmarks.md and this gate deliberately"

@@ -209,3 +209,24 @@ pub fn elastic_part(f: [[f64; 3]; 3], fp: [[f64; 3]; 3]) -> Option<[[f64; 3]; 3]
     inv3(fp).map(|inv| mat_mul(f, inv))
 }
 
+/// Scalar stiffness loss for a one-cell crack band in uniaxial tension.
+/// SI units. The total stress-strain area times width equals Gf.
+/// None means the elastic branch alone exceeds the energy budget or
+/// the supplied parameters are invalid.
+pub fn crack_band_damage(strain: f64, young: f64, strength: f64, energy: f64, width: f64) -> Option<f64> {
+    if !strain.is_finite() || [young, strength, energy, width].iter().any(|x| !x.is_finite() || *x <= 0.) {
+        return None;
+    }
+    let onset = strength / young;
+    let end = 2. * energy / (width * strength);
+    if !end.is_finite() || onset <= 0. || end <= onset {
+        return None;
+    }
+    Some(if strain <= onset {
+        0.
+    } else if strain >= end {
+        1.
+    } else {
+        1. - (onset / strain) * ((end - strain) / (end - onset))
+    })
+}

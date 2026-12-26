@@ -1,0 +1,1 @@
+{"version":1,"bounds":[2,1.5,1.5],"cell":0.125,"dt":0.005,"volume":"mass_kg / 1000","pressure":"pre-advection cell","material":"earth_db index"}

@@ -451,7 +451,9 @@ pub fn dp_slope_for_index(db: &MaterialDb, index: u32) -> Option<f64> {
 pub fn damage_for_index(db: &MaterialDb, index: u32) -> Option<(f64, f64)> {
     let d = db.resolve(index)?;
     Some((
-        d.value("damage_onset_strain")?,
+        d.value("tensile_strength").zip(d.value("young_modulus"))
+            .map(|(ft, e)| ft / e)
+            .or_else(|| d.value("damage_onset_strain"))?,
         d.value("damage_failure_strain")?,
     ))
 }
@@ -916,11 +918,11 @@ pub fn earth_db() -> MaterialDb {
             sf("yield_stress", 1e7, "Pa", Basis::Assumed,
                 "Legacy strength value carried as the constant yield cap (identification, not a measurement)",
                 "Silicate rock mass at GSI 85"),
-            sf("damage_onset_strain", 1.3e-4, "1", Basis::Derived,
-                "Damage initiation at ~60% of the tensile failure strain implied by this material's own record: sigma_t/E = 1e7 / 4.6e10 = 2.2e-4. Microcrack initiation in brittle rock is typically reported at 40-70% of peak stress.",
-                "Intact silicate rock in tension"),
+            sf("tensile_strength", 5.98e6, "Pa", Basis::Derived,
+                "Effective uniaxial peak from the existing onset strain times E (0.00013 * 46 GPa). Independent of plastic yield.",
+                "Intact silicate rock, legacy calibration pending measurements"),
             sf("damage_failure_strain", 2.6e-4, "1", Basis::Derived,
-                "Tensile failure strain: this material's yield (carried as tensile strength) over its modulus, 1e7 / 4.6e10 = 2.2e-4, rounded up to the upper end of the granite range (2-3e-4). At this max principal Hencky strain the scalar damage reaches 1 and the particle carries no stress.",
+                "Legacy terminal Hencky strain for linear damage, pending fracture energy calibration.",
                 "Intact silicate rock in tension"),
         ],
     ))
