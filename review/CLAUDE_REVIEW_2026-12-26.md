@@ -426,3 +426,95 @@ liquid velocities) transports waves and sustained granular
 flow at a fraction of physical rates. The next cycle's
 highest-leverage item is the transfer upgrade (quadratic
 B-splines, then APIC), not more constitutive breadth.
+
+---
+
+# T-cycle addendum (2026-12-26, later): numerical transport
+
+The transfer upgrade the N-cycle verdict pointed at is
+done. Per item:
+
+- **T0 - reference verified.** The N7 Ritter apparatus is
+  CORRECT (h0 = 1.0 m from the 4-layer fill, dam at x = 2,
+  dry bed, 8.26 m at t = 1 s). Two apparatus limits
+  recorded: the 8 m box caps measurable ratio at ~0.97,
+  and the finite reservoir's rarefaction reflects at
+  ~0.64 s. Neither explains 0.38x - proven empirically:
+  the front is identical (3.108 m) in 8 m and 12 m boxes.
+- **T1 - B-spline PIC rejected by measurement.** Kernel
+  identities exact, fidelity WORSE (3^3 0.1937 raw vs
+  tent+centroid 0.4594). PIC dissipation grows with
+  stencil width. Gates were not re-pinned downward; the
+  kernel stayed only because APIC needs it.
+- **T4 - APIC implemented and adopted** (the T1 result
+  met the "substantially deficient" trigger). Per-particle
+  affine C, quadratic B-spline transfers, centroid
+  correction removed as superseded (and measured
+  incompatible), snapshot format extended (+72 B/particle,
+  BEHAVIOR_VERSION 11 -> 12). Gradient fidelity is now
+  1.0000 at every configuration - exact affine
+  reproduction, gate re-pinned UP. Per-step fixture
+  states had to be made APIC-consistent (impose C with v),
+  which also repaired the f5 energy gate honestly
+  (2.32 MJ with consistent state vs a 1 MJ gate that only
+  the inconsistent state could pass).
+- **T2 - campaign.** The inherited "~0.71x wave speed"
+  was an apparatus artifact (peak timing, wrong reference
+  speed): the bar runs at 1.010x c_P under APIC with
+  interface peaks 0.1047/0.1003 vs theory 0.1000. The N5
+  narrow Riemann column was likewise apparatus-dominated
+  (lateral venting in 0.44 ms); in a confined slab the
+  axis reaches 13.9-14.2 of the ~16 m/s plateau with 2.5x
+  less particle-scale violence than tent. Remaining
+  defect: dispersion/ringing, plus genuine small-cloud
+  (2-particle) damping that replaced the oscillator's
+  tent-specific exact-mode certification - recorded in
+  gradient_fidelity.md, not tuned away.
+- **T3 - benchmarks re-measured.** Dam front 3.108 m,
+  unchanged by any transfer (projection path); repose
+  steepest 2.082 under APIC (from ~2.5), slumping and
+  spreading much improved, band still not met.
+- **T5 - convergence.** Bar speed converged; acoustic
+  amplitude converges slowly (dispersion-limited); dam
+  front ANTI-converges in dt (per-step projection
+  dissipation 83-94% of released PE) - formulation, not
+  resolution. research/convergence.md.
+- **T6 - cohesion floor exonerated.** Yield-intercept
+  sensitivity 0 / 500 / 1000 Pa -> steepest 2.728 /
+  2.082 / 1.976. Removing the floor slumps LESS. The
+  repose failure is not the 500 Pa intercept.
+- **T7a - damage note.** The audit's suspicion is
+  CONFIRMED from the record: one legacy 1e7 Pa number is
+  both the yield cap and sigma_t for silicate.intact;
+  no independent tensile fact exists. Crack-band /
+  length-scale regularization designed, not implemented
+  (research/damage_length_scale.md).
+- **T7b - EOS energy hole closed.** Totals reported 0 J
+  stored for EOS matter while its pressure did work.
+  eos_tait_internal_energy + totals.eos_internal_j +
+  gate (91.4 J analytic match). The gas path's energy
+  exchanges are now auditable (research/eos_energy.md).
+
+**Architecture note (Dillon, 2026-12-26).** Voxel /
+volumetric discretization is explicitly in-bounds:
+particles, voxels, meshes and fields are representations
+under ONE authoritative matter system, not competing
+simulations; the earlier objection was to rigid
+block-style representations and rival matter systems.
+Consequences recorded for future cycles: (1) the GPU
+readiness doc's sparse-grid / sorted-array direction is
+endorsed as a representation change, not an architecture
+change; (2) the two formulation-limited results above
+are exactly where a hierarchical / adaptive-resolution
+grid would pay - free-surface refinement for the liquid
+projection (finer cells only near the surface and front,
+where the dam dissipation concentrates) and local
+refinement for acoustic ringing - noted as future work;
+no rewrite was started in this cycle, per instruction.
+
+**Lab videos remain stale** (recorded at the 172-test
+P7 solver; they predate the whole N-cycle and this
+cycle's transfer change). Re-recording was not done:
+the solver changed materially, and the videos should be
+re-shot deliberately against the APIC solver, not as a
+tail-end task.
