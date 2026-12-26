@@ -91,6 +91,11 @@ pub struct MatterTotals {
     pub angular_momentum: crate::foundation::Vec3,
     pub kinetic_j: f64,
     pub elastic_j: f64,
+    /// Stored internal energy of EOS (compressible-path)
+    /// matter, from the Tait adiabat relative to each
+    /// material's reference state (T7b). Zero for matter on
+    /// the elastic or projection paths.
+    pub eos_internal_j: f64,
     /// Cumulative impulse delivered BY the liquid-box walls to the
     /// matter (the reaction the wall absorbs is the negative).
     pub boundary_impulse: crate::foundation::Vec3,

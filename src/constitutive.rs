@@ -19,6 +19,24 @@ pub fn eos_linear(j: f64, bulk_pa: f64) -> f64 { bulk_pa * (j - 1.0).max(-0.9) }
 /// production path is the pressure projection, not this EOS.
 pub fn eos_tait(rho: f64, rho0: f64, b_pa: f64, gamma: f64) -> f64 { b_pa * ((rho / rho0.max(1e-9)).powf(gamma) - 1.0) }
 
+/// Specific internal energy (J/kg) of the Tait adiabat,
+/// relative to the reference state (e(rho0) = 0):
+///   e = (B/rho0) [ ((rho/rho0)^(gamma-1) - 1)/(gamma-1)
+///                  + (rho0/rho - 1) ].
+/// Derived by integrating de = p/rho^2 drho along the
+/// isentrope of eos_tait, so de/drho = p/rho^2 exactly:
+/// pressure work and stored energy are the same function
+/// seen from two sides (T-cycle T7b - before this existed,
+/// the totals reported ZERO stored energy for EOS matter
+/// while its pressure did work, an invisible budget hole).
+pub fn eos_tait_internal_energy(rho: f64, rho0: f64, b_pa: f64, gamma: f64) -> f64 {
+    if !(rho > 0.0) || !(rho0 > 0.0) || (gamma - 1.0).abs() < 1e-12 {
+        return 0.0;
+    }
+    let r = rho / rho0;
+    (b_pa / rho0) * ((r.powf(gamma - 1.0) - 1.0) / (gamma - 1.0) + (1.0 / r - 1.0))
+}
+
 /// mu(I) friction: mu(phi) = phi_1 + (phi_2 - phi_1) * I/(I0 + I).
 pub fn mu_i(i: f64, phi1: f64, phi2: f64, i0: f64) -> f64 { phi1 + (phi2 - phi1) * i / (i0 + i.max(0.0)).max(1e-12) }
 

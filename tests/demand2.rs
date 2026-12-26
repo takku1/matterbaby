@@ -41,16 +41,29 @@ fn unconfined_column_accelerates_without_a_pressure_gradient() {
 
 #[test]
 fn g2p_reproduces_nonconstant_affine_nodal_velocity() {
-    use matterbaby::particles::{Particle, p2g, grid_mass, g2p_vel};
+    use matterbaby::particles::g2p_vel;
     let field = |p: Vec3| Vec3::new(1.0 + p.y - 2.0*p.z, p.x + 3.0*p.z, p.x - p.y);
-    // Populate a complete stencil at grid nodes. Off-node PIC scatter
-    // generally smooths an affine field and is a separate question.
-    let mut parts = Vec::new();
-    for i in 0..8 {
-        let x = Vec3::new((i & 1) as f64 - 1.0, ((i >> 1) & 1) as f64, (i >> 2) as f64);
-        parts.push(Particle::new(1.0 + i as f64, x, field(x)));
+    // Build the nodal maps directly from the affine field:
+    // this gate certifies G2P linear precision (gather of exact
+    // nodal samples reproduces an affine field exactly - the
+    // B-spline first-moment identity). The original fixture
+    // populated the maps by scattering particles placed AT
+    // nodes, which reproduced the field only because the
+    // tent kernel interpolates nodal values; the quadratic
+    // B-spline scatter is a smoothing quasi-interpolation by
+    // design, so scatter exactness is a separate question
+    // (covered by the kernel moment identities).
+    let mut mom = std::collections::HashMap::new();
+    let mut masses = std::collections::HashMap::new();
+    for i in -2..=1 {
+        for j in -2..=2 {
+            for k in -2..=2 {
+                let x = Vec3::new(i as f64, j as f64, k as f64);
+                mom.insert((i, j, k), field(x));
+                masses.insert((i, j, k), 1.0);
+            }
+        }
     }
-    let mom = p2g(&parts, 1.0); let masses = grid_mass(&parts, 1.0);
     for x in [Vec3::new(-0.6, 0.2, 0.8), Vec3::new(-0.1, 0.4, 0.3)] {
         let rec = g2p_vel(x, &mom, &masses, 1.0);
         assert!(rec.sub(field(x)).norm() < 1e-12, "{x:?} -> {rec:?}");

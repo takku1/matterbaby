@@ -1,4 +1,4 @@
-//! Persistent continuum state and trilinear transfer operators.
+//! Persistent continuum state and quadratic B-spline transfer operators.
 
 use crate::foundation::Vec3;
 use std::collections::HashMap;
@@ -15,6 +15,14 @@ pub struct Particle<S = MaterialState> {
     /// Irreversible; degrades the elastic moduli by (1 - dmg)
     /// for materials carrying damage facts.
     pub dmg: f64,
+    /// APIC affine velocity matrix (T-cycle T4): the local
+    /// linear velocity field carried by the particle,
+    /// v(x) ~ vel + c . (x - pos). Recomputed from the grid
+    /// each step by apic_affine; scattered back in p2g_full.
+    /// This is what removes the PIC/FLIP grid-scale null
+    /// modes: a linear field now survives the particle-grid
+    /// round trip exactly instead of thermalizing.
+    pub c: [[f64; 3]; 3],
     state: S,
 }
 #[derive(Debug, Clone)]
@@ -46,6 +54,7 @@ impl Particle<()> {
             fp: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
             pbar: 0.0,
             dmg: 0.0,
+            c: [[0.0; 3]; 3],
             state: (),
         }
     }
@@ -61,6 +70,7 @@ impl Particle<()> {
             fp: self.fp,
             pbar: self.pbar,
             dmg: self.dmg,
+            c: self.c,
             state: MaterialState {
                 mat,
                 liq: d.composition.phase.liquid,
@@ -77,26 +87,43 @@ impl Particle {
     }
 }
 
-fn w3(g: f64) -> (i32, [f64; 3]) {
-    // Linear tent at fractional g; signed base (negative coordinates correct).
-    let f = g.floor();
+fn w3(g: f64) -> (i32, [f64; 3], [f64; 3]) {
+    // Quadratic B-spline at grid coordinate g (T-cycle T1;
+    // signed base, negative coordinates correct). The stencil
+    // spans three nodes; t = g - base lies in [0.5, 1.5).
+    // Weights are the standard uniform quadratic B-spline:
+    // partition of unity, C1 continuous. The third return is
+    // d w / d g (dimensionless; callers divide by cell size).
+    // Replaces the linear tent, whose piecewise-constant
+    // gradient gave the stress operator a large grid-scale
+    // null space (research/compressible_propagation.md).
+    // The SAME kernel gradients feed the velocity gradient
+    // and the stress divergence, keeping the pair adjoint -
+    // the N1 lesson (an unmatched better gradient injected
+    // 22x energy) is structural here, not a pairing choice.
+    let f = (g - 0.5).floor();
     let t = g - f;
-    (f as i32, [1.0 - t, t, 0.0])
+    let w = [
+        0.5 * (1.5 - t) * (1.5 - t),
+        0.75 - (t - 1.0) * (t - 1.0),
+        0.5 * (t - 0.5) * (t - 0.5),
+    ];
+    let dw = [t - 1.5, -2.0 * (t - 1.0), t - 0.5];
+    (f as i32, w, dw)
 }
 
 /// Per-node weights and analytic gradients (1/h factors) for MPM internal forces.
 pub fn weights_and_grads(pos: Vec3, cell: f64) -> Vec<((i32, i32, i32), f64, [f64; 3])> {
-    let (bx, wx) = w3(pos.x / cell);
-    let (by, wy) = w3(pos.y / cell);
-    let (bz, wz) = w3(pos.z / cell);
-    // d w / d g: node 0 -> -1, node 1 -> +1 (tent derivative w.r.t. grid coordinate).
-    let gx = [-1.0, 1.0, 0.0];
-    let gy = [-1.0, 1.0, 0.0];
-    let gz = [-1.0, 1.0, 0.0];
+    let (bx, wx, gx) = w3(pos.x / cell);
+    let (by, wy, gy) = w3(pos.y / cell);
+    let (bz, wz, gz) = w3(pos.z / cell);
+    // gx/gy/gz are d w / d g from the B-spline definition; the
+    // 1/cell factors in the gradient assembly below make them
+    // physical gradients.
     let mut out = vec![];
-    for i in 0..2 {
-        for j in 0..2 {
-            for k in 0..2 {
+    for i in 0..3 {
+        for j in 0..3 {
+            for k in 0..3 {
                 let w = wx[i] * wy[j] * wz[k];
                 if w == 0.0 {
                     continue;
@@ -117,12 +144,12 @@ pub fn weights_and_grads(pos: Vec3, cell: f64) -> Vec<((i32, i32, i32), f64, [f6
 pub fn p2g<S>(particles: &[Particle<S>], cell: f64) -> HashMap<(i32, i32, i32), Vec3> {
     let mut grid: HashMap<(i32, i32, i32), Vec3> = HashMap::new();
     for p in particles {
-        let (bx, wx) = w3(p.pos.x / cell);
-        let (by, wy) = w3(p.pos.y / cell);
-        let (bz, wz) = w3(p.pos.z / cell);
-        for i in 0..2 {
-            for j in 0..2 {
-                for k in 0..2 {
+        let (bx, wx, _) = w3(p.pos.x / cell);
+        let (by, wy, _) = w3(p.pos.y / cell);
+        let (bz, wz, _) = w3(p.pos.z / cell);
+        for i in 0..3 {
+            for j in 0..3 {
+                for k in 0..3 {
                     let w = wx[i] * wy[j] * wz[k];
                     if w == 0.0 {
                         continue;
@@ -150,12 +177,12 @@ pub fn total_momentum(grid: &HashMap<(i32, i32, i32), Vec3>) -> Vec3 {
 pub fn grid_mass<S>(particles: &[Particle<S>], cell: f64) -> HashMap<(i32, i32, i32), f64> {
     let mut m: HashMap<(i32, i32, i32), f64> = HashMap::new();
     for p in particles {
-        let (bx, wx) = w3(p.pos.x / cell);
-        let (by, wy) = w3(p.pos.y / cell);
-        let (bz, wz) = w3(p.pos.z / cell);
-        for i in 0..2 {
-            for j in 0..2 {
-                for k in 0..2 {
+        let (bx, wx, _) = w3(p.pos.x / cell);
+        let (by, wy, _) = w3(p.pos.y / cell);
+        let (bz, wz, _) = w3(p.pos.z / cell);
+        for i in 0..3 {
+            for j in 0..3 {
+                for k in 0..3 {
                     let w = wx[i] * wy[j] * wz[k];
                     if w == 0.0 {
                         continue;
@@ -176,14 +203,14 @@ pub fn g2p_vel(
     masses: &HashMap<(i32, i32, i32), f64>,
     cell: f64,
 ) -> Vec3 {
-    let (bx, wx) = w3(pos.x / cell);
-    let (by, wy) = w3(pos.y / cell);
-    let (bz, wz) = w3(pos.z / cell);
+    let (bx, wx, _) = w3(pos.x / cell);
+    let (by, wy, _) = w3(pos.y / cell);
+    let (bz, wz, _) = w3(pos.z / cell);
     let mut sum = Vec3::ZERO;
     let mut wsum = 0.0;
-    for i in 0..2 {
-        for j in 0..2 {
-            for k in 0..2 {
+    for i in 0..3 {
+        for j in 0..3 {
+            for k in 0..3 {
                 let key = (bx + i as i32, by + j as i32, bz + k as i32);
                 let w = wx[i] * wy[j] * wz[k];
                 if w == 0.0 {
@@ -231,12 +258,12 @@ pub fn p2g_full<S>(
     let mut mpos: HashMap<(i32, i32, i32), Vec3> = HashMap::new();
     let mut count: HashMap<(i32, i32, i32), u32> = HashMap::new();
     for p in particles {
-        let (bx, wx) = w3(p.pos.x / cell);
-        let (by, wy) = w3(p.pos.y / cell);
-        let (bz, wz) = w3(p.pos.z / cell);
-        for i in 0..2 {
-            for j in 0..2 {
-                for k in 0..2 {
+        let (bx, wx, _) = w3(p.pos.x / cell);
+        let (by, wy, _) = w3(p.pos.y / cell);
+        let (bz, wz, _) = w3(p.pos.z / cell);
+        for i in 0..3 {
+            for j in 0..3 {
+                for k in 0..3 {
                     let w = wx[i] * wy[j] * wz[k];
                     if w == 0.0 {
                         continue;
@@ -245,8 +272,22 @@ pub fn p2g_full<S>(
                     *count.entry(key).or_insert(0) += 1;
                     let mw = p.mass * w;
                     *mass.entry(key).or_insert(0.0) += mw;
+                    // APIC scatter (T4): the particle contributes
+                    // its affine field evaluated at the node,
+                    // v_p + C_p . (x_node - x_p), not just v_p.
+                    let xn = Vec3::new(
+                        key.0 as f64 * cell,
+                        key.1 as f64 * cell,
+                        key.2 as f64 * cell,
+                    );
+                    let dx = xn.sub(p.pos);
+                    let va = Vec3::new(
+                        p.vel.x + p.c[0][0] * dx.x + p.c[0][1] * dx.y + p.c[0][2] * dx.z,
+                        p.vel.y + p.c[1][0] * dx.x + p.c[1][1] * dx.y + p.c[1][2] * dx.z,
+                        p.vel.z + p.c[2][0] * dx.x + p.c[2][1] * dx.y + p.c[2][2] * dx.z,
+                    );
                     let e = mom.entry(key).or_insert(Vec3::ZERO);
-                    *e = e.add(p.vel.scale(mw));
+                    *e = e.add(va.scale(mw));
                     let c = mpos.entry(key).or_insert(Vec3::ZERO);
                     *c = c.add(p.pos.scale(mw));
                 }
@@ -258,6 +299,38 @@ pub fn p2g_full<S>(
         .map(|(k, s)| (k, s.scale(1.0 / mass[&k])))
         .collect();
     (mom, mass, cent, count)
+}
+
+/// APIC affine reconstruction (T4): C_p = D_p^-1 sum_n
+/// w_n v_n (x) (x_n - x_p), with D_p = (cell^2 / 4) I - the
+/// exact second-moment matrix of the quadratic B-spline
+/// kernel over a complete stencil. Nodes absent from the
+/// velocity map (no mass) contribute nothing. For a linear
+/// nodal field this returns its exact gradient, which is
+/// the property the plain PIC scatter lacks.
+pub fn apic_affine(
+    pos: Vec3,
+    cell: f64,
+    vel: &HashMap<(i32, i32, i32), Vec3>,
+) -> [[f64; 3]; 3] {
+    let mut c = [[0.0; 3]; 3];
+    let inv = 4.0 / (cell * cell);
+    for (node, w, _) in weights_and_grads(pos, cell) {
+        if let Some(v) = vel.get(&node) {
+            let dx = [
+                node.0 as f64 * cell - pos.x,
+                node.1 as f64 * cell - pos.y,
+                node.2 as f64 * cell - pos.z,
+            ];
+            let vv = [v.x, v.y, v.z];
+            for i in 0..3 {
+                for j in 0..3 {
+                    c[i][j] += inv * w * vv[i] * dx[j];
+                }
+            }
+        }
+    }
+    c
 }
 
 /// Standard velocity gradient at a particle: sum over stencil
